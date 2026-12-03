@@ -1,4 +1,5 @@
 import math
+import unicodedata
 from pathlib import Path
 
 import joblib
@@ -6,6 +7,15 @@ import pandas as pd
 
 
 MODEL_PATH = Path(__file__).resolve().parent / "models" / "kpop_chart_model.joblib"
+DATASET_PATH = Path(__file__).resolve().parent / "KPOP_Main_Dataset.csv"
+FEATURE_COLUMNS = [
+    "prev_position",
+    "prev_popularity",
+    "duration_ms",
+    "total_tracks",
+    "album_type",
+    "is_explicit",
+]
 
 
 def read_number(prompt, minimum, maximum, allowed_values=None):
@@ -59,6 +69,156 @@ def predict_next_position(model):
     print(f"다음 차트 예상 순위: {max(1, round(predicted_position))}위")
 
 
+def print_prediction_table(rows):
+    headers = ("곡 제목", "가수", "직전 순위", "다음 예상 순위")
+    widths = (30, 20, 10, 14)
+
+    def display_width(text):
+        return sum(
+            2 if unicodedata.east_asian_width(char) in ("F", "W") else 1
+            for char in text
+        )
+
+    def format_cell(value, width):
+        value = str(value)
+        if display_width(value) > width:
+            shortened = ""
+            for char in value:
+                if display_width(shortened + char) > width - 3:
+                    break
+                shortened += char
+            value = shortened + "..."
+        return value + " " * (width - display_width(value))
+
+    border = "+-" + "-+-".join("-" * width for width in widths) + "-+"
+    print(border)
+    print(
+        "| "
+        + " | ".join(
+            format_cell(header, width)
+            for header, width in zip(headers, widths)
+        )
+        + " |"
+    )
+    print(border)
+    for row in rows:
+        print(
+            "| "
+            + " | ".join(
+                format_cell(value, width)
+                for value, width in zip(row, widths)
+            )
+            + " |"
+        )
+    print(border)
+
+
+def predict_multiple_songs(model):
+    csv_path = input(
+        "CSV 파일 경로 (엔터: 기본 예시 KPOP_Main_Dataset.csv): "
+    ).strip()
+    use_default = not csv_path
+    csv_path = DATASET_PATH if use_default else Path(csv_path).expanduser()
+
+    try:
+        df = pd.read_csv(csv_path)
+        if df.empty:
+            raise ValueError("CSV 파일에 예측할 데이터가 없습니다.")
+
+        if use_default and "date" in df.columns:
+            dates = pd.to_datetime(
+                df["date"], format="%d-%m-%Y", errors="coerce"
+            )
+            if dates.notna().any():
+                df = df.assign(_date=dates).sort_values(
+                    ["_date", "position"], ascending=[False, True]
+                ).head(5)
+        elif use_default and "position" in df.columns:
+            df = df.sort_values("position").head(5)
+
+        rank_column = (
+            "prev_position" if "prev_position" in df.columns else "position"
+        )
+        popularity_column = (
+            "prev_popularity"
+            if "prev_popularity" in df.columns
+            else "popularity"
+        )
+        required_columns = {
+            "song",
+            "artist",
+            rank_column,
+            popularity_column,
+            "duration_ms",
+            "total_tracks",
+            "album_type",
+            "is_explicit",
+        }
+        missing_columns = required_columns.difference(df.columns)
+        if missing_columns:
+            raise ValueError(
+                "필수 열이 없습니다: " + ", ".join(sorted(missing_columns))
+            )
+
+        features = pd.DataFrame(
+            {
+                "prev_position": pd.to_numeric(
+                    df[rank_column], errors="coerce"
+                ),
+                "prev_popularity": pd.to_numeric(
+                    df[popularity_column], errors="coerce"
+                ),
+                "duration_ms": pd.to_numeric(
+                    df["duration_ms"], errors="coerce"
+                ),
+                "total_tracks": pd.to_numeric(
+                    df["total_tracks"], errors="coerce"
+                ),
+                "album_type": df["album_type"].astype(str).str.strip().str.lower(),
+            },
+            index=df.index,
+        )
+        explicit_values = df["is_explicit"].astype(str).str.strip().str.lower()
+        features["is_explicit"] = explicit_values.map(
+            {
+                "true": 1,
+                "false": 0,
+                "1": 1,
+                "0": 0,
+                "y": 1,
+                "n": 0,
+            }
+        )
+
+        invalid_rows = features[FEATURE_COLUMNS].isna().any(axis=1)
+        if invalid_rows.any():
+            invalid_numbers = ", ".join(
+                str(index + 2) for index in df.index[invalid_rows]
+            )
+            raise ValueError(f"입력값이 올바르지 않은 CSV 행: {invalid_numbers}")
+        if df[["song", "artist"]].isna().any().any():
+            raise ValueError("곡 제목(song)과 가수(artist)는 비워 둘 수 없습니다.")
+
+        predictions = model.predict(features[FEATURE_COLUMNS])
+        rows = [
+            (
+                song,
+                artist,
+                int(round(previous_position)),
+                f"{max(1, round(prediction))}위",
+            )
+            for song, artist, previous_position, prediction in zip(
+                df["song"],
+                df["artist"],
+                features["prev_position"],
+                predictions,
+            )
+        ]
+        print_prediction_table(rows)
+    except (OSError, UnicodeDecodeError, pd.errors.ParserError, ValueError) as error:
+        print(f"CSV를 읽거나 예측할 수 없습니다: {error}")
+
+
 def main():
     if not MODEL_PATH.is_file():
         raise SystemExit(
@@ -70,14 +230,16 @@ def main():
     while True:
         print("\n<K-pop 차트 예측>")
         print("1. 다음 차트 순위 예측")
-        print("2. 기능 2 (준비 중)")
+        print("2. 여러 곡 차트 순위 일괄 예측")
         print("3. 기능 3 (준비 중)")
         print("0. 종료")
         choice = input("메뉴를 선택해 주세요: ").strip()
 
         if choice == "1":
             predict_next_position(model)
-        elif choice in ("2", "3"):
+        elif choice == "2":
+            predict_multiple_songs(model)
+        elif choice == "3":
             print("준비 중입니다.")
         elif choice == "0":
             print("프로그램을 종료합니다.")
