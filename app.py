@@ -219,6 +219,69 @@ def predict_multiple_songs(model):
         print(f"CSV를 읽거나 예측할 수 없습니다: {error}")
 
 
+def analyze_feature_importance(model):
+    pipeline_steps = getattr(model, "named_steps", {})
+    if "preprocess" not in pipeline_steps or "regressor" not in pipeline_steps:
+        print("저장된 모델에서 변수 중요도를 확인할 수 없습니다.")
+        return
+
+    preprocessor = pipeline_steps["preprocess"]
+    estimator = pipeline_steps["regressor"]
+    if not hasattr(estimator, "feature_importances_"):
+        print("이 모델은 특성 중요도를 제공하지 않습니다.")
+        return
+
+    feature_names = preprocessor.get_feature_names_out()
+    importances = estimator.feature_importances_
+    if len(feature_names) != len(importances):
+        raise ValueError("모델의 특성 이름과 중요도 개수가 일치하지 않습니다.")
+
+    aggregated = {}
+    for feature_name, importance in zip(feature_names, importances):
+        transformer, name = feature_name.split("__", maxsplit=1)
+        if transformer == "numeric":
+            feature = name
+        elif transformer == "album_type":
+            feature = "album_type"
+        else:
+            raise ValueError(f"알 수 없는 모델 특성 형식입니다: {feature_name}")
+        aggregated[feature] = aggregated.get(feature, 0.0) + float(importance)
+
+    total_importance = sum(aggregated.values())
+    if not math.isfinite(total_importance) or total_importance <= 0:
+        print("출력할 수 있는 특성 중요도 값이 없습니다.")
+        return
+
+    labels = {
+        "prev_position": "직전 차트 순위",
+        "prev_popularity": "직전 인기도",
+        "duration_ms": "곡 길이",
+        "total_tracks": "앨범 트랙 수",
+        "album_type": "앨범 형태",
+        "is_explicit": "19금 여부",
+    }
+    ranked = sorted(
+        aggregated.items(), key=lambda item: item[1], reverse=True
+    )[:5]
+    largest_importance = ranked[0][1]
+
+    print("\n<차트 순위 예측 변수 중요도 TOP 5>")
+    for rank, (feature, importance) in enumerate(ranked, start=1):
+        percentage = importance / total_importance * 100
+        bar_length = max(1, round(importance / largest_importance * 20))
+        print(
+            f"{rank}. {labels[feature]}: {percentage:.2f}% "
+            f"{'■' * bar_length}"
+        )
+
+    top_feature = labels[ranked[0][0]]
+    print(
+        f"\n가장 영향력이 큰 요인은 '{top_feature}'입니다. "
+        "모델이 이 정보를 예측에 가장 많이 활용했다는 뜻이며, "
+        "순위를 올리거나 내리는 영향 방향을 나타내지는 않습니다."
+    )
+
+
 def main():
     if not MODEL_PATH.is_file():
         raise SystemExit(
@@ -231,7 +294,7 @@ def main():
         print("\n<K-pop 차트 예측>")
         print("1. 다음 차트 순위 예측")
         print("2. 여러 곡 차트 순위 일괄 예측")
-        print("3. 기능 3 (준비 중)")
+        print("3. 모델 예측 핵심 요인(변수 중요도) 분석")
         print("0. 종료")
         choice = input("메뉴를 선택해 주세요: ").strip()
 
@@ -240,7 +303,7 @@ def main():
         elif choice == "2":
             predict_multiple_songs(model)
         elif choice == "3":
-            print("준비 중입니다.")
+            analyze_feature_importance(model)
         elif choice == "0":
             print("프로그램을 종료합니다.")
             return
