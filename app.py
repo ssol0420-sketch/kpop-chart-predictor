@@ -6,7 +6,7 @@ import joblib
 import pandas as pd
 
 
-MODEL_PATH = Path(__file__).resolve().parent / "models" / "kpop_chart_model.joblib"
+MODEL_PATH = Path(__file__).resolve().parent / "kpop_chart_model.joblib"
 DATASET_PATH = Path(__file__).resolve().parent / "KPOP_Main_Dataset.csv"
 FEATURE_COLUMNS = [
     "prev_position",
