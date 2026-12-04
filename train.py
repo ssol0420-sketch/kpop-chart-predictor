@@ -12,7 +12,7 @@ from sklearn.preprocessing import OneHotEncoder
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 DATASET_PATH = SCRIPT_DIR / "KPOP_Main_Dataset.csv"
-MODEL_PATH = SCRIPT_DIR / "models" / "kpop_chart_model.joblib"
+MODEL_PATH = SCRIPT_DIR / "kpop_chart_model.joblib"
 MAX_MODEL_SIZE = 50 * 1024 * 1024
 
 NUMERIC_FEATURES = [
